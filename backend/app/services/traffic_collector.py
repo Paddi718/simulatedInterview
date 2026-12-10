@@ -25,6 +25,9 @@ _NGINX_LOG = os.getenv("NGINX_ACCESS_LOG", "/var/log/nginx/access.log")
 _read_offset = 0
 _geo_cache: dict = {}
 
+# 访问日志只保留最近 N 条，避免无限增长拖慢管理后台
+MAX_VISIT_LOGS = 5000
+
 
 async def _geo_lookup(ip: str) -> tuple[str | None, str | None]:
     if ip in ("-", "127.0.0.1", "localhost") or ip.startswith(("172.", "192.168.", "10.")):
@@ -120,6 +123,14 @@ async def run_collector():
                         text("INSERT INTO visit_logs (ip, country, city, path, user_agent) VALUES (:ip,:cc,:ct,:p,:ua)"),
                         {"ip": ip, "cc": country, "ct": city, "p": p, "ua": ua},
                     )
+                # 只保留最近 MAX_VISIT_LOGS 条，删除更早的记录
+                await db.execute(
+                    text(
+                        "DELETE FROM visit_logs WHERE id IN ("
+                        " SELECT id FROM visit_logs ORDER BY created_at DESC OFFSET :max)"
+                    ),
+                    {"max": MAX_VISIT_LOGS},
+                )
                 await db.commit()
         except Exception:
             pass
